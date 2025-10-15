@@ -1,0 +1,15 @@
+﻿# === Artefactos de ejecución (no versionar) ===
+results/html-report/
+results/results.jtl
+results/jmeter.log
+temp/
+
+# === IDE ===
+.vscode/
+
+# === SO ===
+Thumbs.db
+.DS_Store
+
+# === Otros ===
+*.log

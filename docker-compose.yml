@@ -1,0 +1,14 @@
+services:
+  jmeter:
+    image: justb4/jmeter:5.5
+    container_name: jmeter
+    working_dir: /work
+    entrypoint: []
+    volumes:
+      - ./test-plans:/work/test-plans
+      - ./config:/work/config
+      - ./results:/work/results
+    command:
+      - /bin/sh
+      - -lc
+      - sh /work/config/confrun.sh

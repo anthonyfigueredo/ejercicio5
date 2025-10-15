@@ -1,0 +1,60 @@
+name: Automated Performance Testing
+on: [push, pull_request]
+jobs:
+  performance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install JMeter 5.6.3
+        run: |
+          JMETER_VERSION=5.6.3
+          curl -L https://archive.apache.org/dist/jmeter/binaries/apache-jmeter-${JMETER_VERSION}.tgz -o jmeter.tgz
+          tar -xzf jmeter.tgz
+          echo "$PWD/apache-jmeter-${JMETER_VERSION}/bin" >> $GITHUB_PATH
+
+      - name: Run JMeter (non-GUI)
+        run: |
+          jmeter -n \
+            -t test-plans/api-performance.jmx \
+            -p config/test.properties \
+            -l results/results.jtl
+
+      - name: Generate HTML Dashboard
+        run: |
+          jmeter -g results/results.jtl \
+            -o results/html-report \
+            -Jjmeter.reportgenerator.apdex_satisfied_threshold=500 \
+            -Jjmeter.reportgenerator.apdex_tolerated_threshold=1500
+
+      - name: Gate thresholds
+        shell: bash
+        run: |
+          cat > gate.sh <<'EOS'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          FILE="results/results.jtl"
+          TH_P95=500; TH_ERR=1.0; TH_RPS=30
+          P95=$(awk -F',' 'NR>1{a[++n]=$2}END{if(n==0){print 0; exit} asort(a); i=int(0.95*n); if(i<1)i=1; print a[i]}' "$FILE")
+          ERR=$(awk -F',' 'NR>1{t++; if($8!="true")e++}END{if(t==0){print 0; exit} print (e*100.0)/t}' "$FILE")
+          read MIN MAX TOT <<< "$(awk -F',' 'NR==2{min=$1;max=$1;tot=0} NR>1{if($1<min)min=$1; if($1>max)max=$1; tot++} END{print min, max, tot}' "$FILE")"
+          DUR=$(awk -v mi="$MIN" -v ma="$MAX" 'BEGIN{print (ma>mi)?(ma-mi)/1000.0:1}')
+          RPS=$(awk -v t="$TOT" -v d="$DUR" 'BEGIN{print (d>0)?t/d:0}')
+          printf "P95: %.0f ms | Error rate: %.2f%% | Throughput: %.2f RPS\n" "$P95" "$ERR" "$RPS"
+          FAIL=0
+          (( $(echo "$P95 > $TH_P95" | bc -l) )) && echo "FAIL: P95 ($P95) > $TH_P95" && FAIL=1
+          (( $(echo "$ERR > $TH_ERR" | bc -l) )) && echo "FAIL: Error rate ($ERR%) > $TH_ERR%" && FAIL=1
+          (( $(echo "$RPS < $TH_RPS" | bc -l) )) && echo "FAIL: RPS ($RPS) < $TH_RPS" && FAIL=1
+          [ $FAIL -eq 0 ] && echo "PASS: All thresholds met"
+          exit $FAIL
+          EOS
+          chmod +x gate.sh
+          sudo apt-get update && sudo apt-get install -y bc
+          ./gate.sh
+
+      - name: Upload HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-report
+          path: results/html-report
